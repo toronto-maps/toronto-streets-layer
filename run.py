@@ -98,7 +98,7 @@ def cmd_build(args):
 
 
 def cmd_update(args):
-    # The full rebuild is multi-hour, so skip it when the current TCL release is
+    # The full rebuild takes minutes and republishes every tile, so skip it when the current TCL release is
     # already live. "Unchanged" means published, not merely downloaded: a build
     # that died after the download leaves the release on disk, and the task's
     # restart-on-failure retry must rebuild it rather than call it done.

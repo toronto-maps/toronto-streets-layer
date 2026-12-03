@@ -113,6 +113,12 @@ haloed (`src/raster.py`). Names repeat along long streets and are placed once
 globally per zoom, so a label straddling a tile seam is identical in both tiles;
 colliding labels are dropped.
 
+Placement is serial, but once it is done every tile is independent, so the
+tiles are drawn in a pool of processes (one fewer than the machine has cores;
+`RASTER_WORKERS` in `src/config.py`, or `STREETS_LAYER_WORKERS=1` for one
+process). The output is byte-identical either way. Tiles are overwritten in
+place, and any tile this build did not write is pruned afterwards.
+
 ## Hosting
 
 The tile pyramid is published to an orphan `gh-pages` branch, recreated and

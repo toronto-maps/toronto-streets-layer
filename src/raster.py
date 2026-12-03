@@ -12,9 +12,12 @@ straddles a tile seam is identical in both tiles), with collision avoidance.
 import bisect
 import hashlib
 import math
+import multiprocessing
 import os
 import shutil
+import time
 from collections import defaultdict
+from concurrent.futures import ProcessPoolExecutor, as_completed
 
 from PIL import Image, ImageDraw, ImageFont
 
@@ -57,6 +60,9 @@ GRID_CELL = 64
 # horizontal label centred on it -- but only if the line is at least this
 # fraction of the name's width, so micro-stubs don't sprout giant floating text.
 H_FALLBACK_MIN_FRAC = 0.5
+# Below this many tiles a zoom renders in-process: starting the pool costs a
+# second or two, more than z14's 254 tiles take to draw.
+POOL_MIN_TILES = 500
 
 
 # --- per-name colour -------------------------------------------------------
@@ -372,15 +378,21 @@ def _render_tile(content, font, tx, ty):
     return img
 
 
-def _render_zoom(streets, zoom, font, tile_filter=None):
+def _render_zoom(streets, zoom, font, workers=1):
     """Render every tile for one zoom. Returns the tile count.
 
-    `tile_filter`, if given, is a predicate (tx, ty) -> bool limiting output.
+    Placement is global and stays serial. Once it is done every tile is
+    independent: what it draws is fixed by its own bucketed segments and glyphs,
+    in bucketing order. So the draw-and-encode loop, which is nearly all of the
+    time, can run in ``workers`` processes and still write the bytes one process
+    would.
     """
     projected = [(name, _project(poly, zoom)) for name, poly in streets]
     print(f"Raster z{zoom}: placing labels for {len(projected):,} runs ...")
+    started = time.perf_counter()
     placements = _place_all(projected, font)
-    print(f"Raster z{zoom}: {len(placements):,} labels placed; bucketing ...")
+    print(f"Raster z{zoom}: {len(placements):,} labels placed in "
+          f"{time.perf_counter() - started:.1f}s; bucketing ...")
 
     tiles = defaultdict(lambda: {"segs": [], "glyphs": []})
     for name, poly_px in projected:
@@ -390,35 +402,147 @@ def _render_zoom(streets, zoom, font, tile_filter=None):
             _bucket_glyph(tiles, glyph, font)
 
     out_dir = os.path.join(config.RASTER_TILE_DIR, str(zoom))
-    made_dirs = set()
-    written = 0
+    columns = defaultdict(list)
     for (tx, ty), content in tiles.items():
-        if tile_filter and not tile_filter(tx, ty):
-            continue
-        img = _render_tile(content, font, tx, ty)
-        tdir = os.path.join(out_dir, str(tx))
-        if tdir not in made_dirs:
-            os.makedirs(tdir, exist_ok=True)
-            made_dirs.add(tdir)
+        columns[tx].append((ty, content["segs"], content["glyphs"]))
+    jobs = [(tx, os.path.join(out_dir, str(tx)), column)
+            for tx, column in columns.items()]
+
+    started = time.perf_counter()
+    if workers > 1 and len(tiles) >= POOL_MIN_TILES:
+        used = min(workers, len(jobs))
+        written = _render_columns(jobs, used)
+    else:
+        used = 1
+        written = sum(_render_column(job, font) for job in jobs)
+    if written != len(tiles):
+        raise RuntimeError(f"Rendered {written:,} tiles of {len(tiles):,} planned "
+                           f"under {out_dir}")
+    print(f"Raster z{zoom}: wrote {written:,} tiles in "
+          f"{time.perf_counter() - started:.1f}s "
+          f"({used} worker{'' if used == 1 else 's'})")
+
+    stale = _prune_tiles(out_dir, set(tiles))
+    if stale:
+        print(f"Raster z{zoom}: removed {stale:,} stale tiles")
+    return written
+
+
+def _render_column(job, font):
+    """Draw and write one tile column (``<out_dir>/<x>/``); return its count."""
+    tx, tdir, column = job
+    os.makedirs(tdir, exist_ok=True)
+    for ty, segs, glyphs in column:
+        img = _render_tile({"segs": segs, "glyphs": glyphs}, font, tx, ty)
         # Palette-quantize (FASTOCTREE preserves alpha) -> ~1/3 smaller PNGs.
         quant = img.quantize(colors=256, method=Image.Quantize.FASTOCTREE)
         quant.save(os.path.join(tdir, f"{ty}.png"), optimize=True)
-        written += 1
-    print(f"Raster z{zoom}: wrote {written:,} tiles")
-    return written
+    return len(column)
+
+
+_worker_font = None
+
+
+def _worker_render(job):
+    """Pool entry point: one column, with the font loaded once per process.
+
+    A FreeType font is a handle on an open file and does not cross processes;
+    loading the same file at the same size draws the same glyphs.
+    """
+    global _worker_font
+    if _worker_font is None:
+        _worker_font = ImageFont.truetype(FONT_PATH, FONT_SIZE)
+    return _render_column(job, _worker_font)
+
+
+def _render_columns(jobs, workers):
+    """Render tile columns across a process pool; return the tile count.
+
+    Work is split by column, so each process owns whole directories and no two
+    write the same file. The heaviest columns go first, so a dense strip of
+    downtown is not left running alone at the end. ``spawn`` is the only start
+    method on Windows; naming it keeps a Linux run from forking a parent that
+    holds a whole zoom's placement. ProcessPoolExecutor rather than
+    multiprocessing.Pool: a worker that dies raises BrokenProcessPool instead
+    of hanging the build until the task's time limit.
+    """
+    ordered = sorted(jobs, key=lambda job: -sum(len(s) + len(g) + 1
+                                                for _, s, g in job[2]))
+    ctx = multiprocessing.get_context("spawn")
+    with ProcessPoolExecutor(workers, mp_context=ctx) as pool:
+        futures = [pool.submit(_worker_render, job) for job in ordered]
+        return sum(f.result() for f in as_completed(futures))
+
+
+def _prune_tiles(out_dir, keys):
+    """Delete tiles under ``out_dir`` this run did not write; return the count.
+
+    Pruning after the write, rather than clearing the tree before it, costs one
+    scandir instead of a minute of deleting 200k files -- and a crash mid-render
+    leaves the previous zoom whole instead of half empty. Only ``<x>/<y>.png``
+    is considered; anything else is left alone and keeps its column.
+    """
+    if not os.path.isdir(out_dir):
+        return 0
+    removed = 0
+    with os.scandir(out_dir) as columns:
+        for column in columns:
+            if not (column.name.isdigit() and column.is_dir()):
+                continue
+            x = int(column.name)
+            kept = 0
+            with os.scandir(column.path) as entries:
+                for tile in entries:
+                    stem, ext = os.path.splitext(tile.name)
+                    if ext != ".png" or not stem.isdigit() or not tile.is_file():
+                        kept += 1
+                    elif (x, int(stem)) in keys:
+                        kept += 1
+                    else:
+                        os.remove(tile.path)
+                        removed += 1
+            if not kept:
+                os.rmdir(column.path)
+    return removed
+
+
+def _prune_zooms(rendered):
+    """Remove whole zoom directories this run did not render; return the count."""
+    root = config.RASTER_TILE_DIR
+    if not os.path.isdir(root):
+        return 0
+    removed = 0
+    for name in sorted(os.listdir(root)):
+        path = os.path.join(root, name)
+        if name.isdigit() and int(name) not in rendered and os.path.isdir(path):
+            shutil.rmtree(path)
+            removed += 1
+    return removed
+
+
+def worker_count():
+    """Raster processes: $STREETS_LAYER_WORKERS, else config, 0 = cores - 1."""
+    env = os.environ.get("STREETS_LAYER_WORKERS", "").strip()
+    n = int(env) if env else config.RASTER_WORKERS
+    if n <= 0:
+        n = (os.cpu_count() or 2) - 1
+    return max(1, n)
 
 
 def build_raster(slim_path=None):
     """Render PNG tiles for every zoom in config.RASTER_ZOOMS.
 
-    Returns {zoom: tile_count}.
+    Returns {zoom: tile_count}. Tiles are overwritten in place and whatever this
+    run did not write is pruned afterwards, so a rebuild never leaves orphaned
+    PNGs behind.
     """
     font = ImageFont.truetype(FONT_PATH, FONT_SIZE)
     streets = stitch.stitched_streets(slim_path)
-    # Clear stale tiles so a rebuild never leaves orphaned PNGs behind.
-    if os.path.isdir(config.RASTER_TILE_DIR):
-        shutil.rmtree(config.RASTER_TILE_DIR)
-    return {z: _render_zoom(streets, z, font) for z in config.RASTER_ZOOMS}
+    workers = worker_count()
+    counts = {z: _render_zoom(streets, z, font, workers)
+              for z in config.RASTER_ZOOMS}
+    _prune_zooms(set(counts))
+    return counts
 
 
 # --- M5c debug: composite a lon/lat region's real tiles into one image ------

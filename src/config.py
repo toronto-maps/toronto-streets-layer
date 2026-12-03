@@ -53,6 +53,10 @@ VECTOR_LAYER_NAME = "streets"
 
 # Raster tiles. Native through z19; editors overzoom z19 -> z20+.
 RASTER_ZOOMS = [14, 15, 16, 17, 18, 19]
+# Processes that draw raster tiles once a zoom's labels are placed. 0 is one
+# fewer than the machine has cores; $STREETS_LAYER_WORKERS overrides it for a
+# single run, and 1 renders in-process exactly as before the pool.
+RASTER_WORKERS = 0
 
 # TCL FEATURE_CODE_DESC values that are NOT streets: descriptive feature labels
 # (watercourses, rail, hydro corridors, shorelines, municipal boundary lines,
