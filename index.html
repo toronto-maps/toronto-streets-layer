@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Toronto Street Names &mdash; Reference Layer for OSM Editors</title>
+<link rel="stylesheet" href="index.css">
+<link rel="stylesheet"
+      href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+      integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY="
+      crossorigin="">
+<script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+        integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="
+        crossorigin=""></script>
+<script defer src="index.js"></script>
+  <script data-goatcounter="https://osm-toronto.goatcounter.com/count" async src="//gc.zgo.at/count.js"></script>
+</head>
+<body>
+<main>
+
+<h1>Toronto Street Names</h1>
+<p class="lead">
+  A reference layer of the City of Toronto's street centrelines, labelled with
+  their full names &mdash; <strong>61,716</strong> named segments
+  &mdash; ready to add to the <a href="https://www.openstreetmap.org">OpenStreetMap</a>
+  editors <strong>iD</strong> and <strong>JOSM</strong> while you map.
+</p>
+<p class="meta">City data last changed: 2026-12-02 &middot; last checked: 2026-12-03 &middot;
+  <a href="history.html">what each release changed</a></p>
+
+<div class="attribution">
+  Street data &copy; City of Toronto, published under the
+  <a href="https://open.toronto.ca/open-data-licence/">Open Government Licence &ndash; Toronto</a>.
+  Source: <a href="https://open.toronto.ca/dataset/toronto-centreline-tcl/">Toronto Centreline (TCL)</a>.
+</div>
+
+<h2>Preview</h2>
+<div id="preview-map" data-raster-url="https://toronto-maps.github.io/toronto-streets-layer/tiles/raster/{z}/{x}/{y}.png"></div>
+<p class="meta">
+  The raster (street-name) layer drawn over OpenStreetMap. Pan and zoom to check
+  coverage for the area you map.
+</p>
+
+<h2>Two layers &mdash; which to use</h2>
+<table>
+  <tr>
+    <th>Vector layer</th>
+    <td>Interactive. Click a street to read its tags
+        (<code>name</code> &mdash; the full expanded name, and
+        <code>class</code> &mdash; the road type). Best in <strong>iD</strong>.</td>
+  </tr>
+  <tr>
+    <th>Raster layer</th>
+    <td>Street names drawn as text along the centrelines. A readable backdrop.
+        Best in <strong>JOSM</strong>.</td>
+  </tr>
+</table>
+
+<div class="note">
+  <strong>Heads-up:</strong> these tiles only render once you zoom in. Vector
+  streets start appearing at city zoom; name labels show from about zoom 14. If
+  your editor looks empty after adding the layer, zoom in closer.
+</div>
+
+<h2>Add to iD</h2>
+<h3>Vector layer (interactive)</h3>
+<ol>
+  <li>Open the iD editor and press <kbd>U</kbd> for the <em>Map Data</em> panel.</li>
+  <li>Under <em>Custom Map Data</em>, open the settings and paste this URL:</li>
+</ol>
+<pre class="url">https://toronto-maps.github.io/toronto-streets-layer/tiles/vector/{z}/{x}/{y}.pbf</pre>
+<p>Zoom in, then click any street to see its <code>name</code> and
+   <code>class</code> tags in the inspector.</p>
+
+
+<h3>Raster layer (visible names)</h3>
+<ol>
+  <li>Open the <em>Background</em> panel and choose <em>Custom</em>.</li>
+  <li>Paste this URL template:</li>
+</ol>
+<pre class="url">https://toronto-maps.github.io/toronto-streets-layer/tiles/raster/{z}/{x}/{y}.png</pre>
+
+<div class="note">
+  <strong>Tip:</strong> enable <em>both</em> layers at once. The vector layer
+  lets you click a street for its exact name; the raster background makes the
+  names readable at a glance.
+</div>
+
+<h2>Add to JOSM</h2>
+<h3>Raster layer (recommended for JOSM)</h3>
+<ol>
+  <li>Open <em>Preferences &rarr; Imagery</em> and click <strong>+TMS</strong>.</li>
+  <li>Paste this entry (the <code>tms[14,19]</code> prefix sets the zoom range;
+      JOSM scales it up past z19):</li>
+</ol>
+<pre class="url">tms[14,19]:https://toronto-maps.github.io/toronto-streets-layer/tiles/raster/{zoom}/{x}/{y}.png</pre>
+<p>
+  Give it a name such as <em>Toronto Street Names</em>, click OK, then enable it
+  from the <em>Imagery</em> menu. Note JOSM's placeholder is
+  <code>{zoom}</code>, not <code>{z}</code>.
+</p>
+
+
+<h3>Vector layer (optional)</h3>
+<p>
+  JOSM can also add the vector tiles via <em>Preferences &rarr; Imagery</em> &rarr;
+  <strong>+MVT</strong>:
+</p>
+<pre class="url">https://toronto-maps.github.io/toronto-streets-layer/tiles/vector/{zoom}/{x}/{y}.pbf</pre>
+<p>
+  JOSM renders the street lines but does not draw the name text &mdash; that is
+  what the raster layer above is for.
+</p>
+
+<h2>Notes</h2>
+<ul>
+  <li>Vector tiles are pre-rendered through zoom 19; raster tiles for
+      z14&ndash;19 (the editor overzooms them past z19).</li>
+  <li>Tiles are rebuilt monthly from the City's dataset; <a href="history.html">the
+      release history</a> lists the streets each release added, removed or renamed.</li>
+  <li>Names are the City's full legal names (e.g. <em>Avenue</em>, not
+      <em>Ave</em>), matching OSM's unabbreviated-name convention.</li>
+  <li>This is a <strong>reference</strong> layer &mdash; verify against survey or
+      signage before copying anything into OpenStreetMap.</li>
+</ul>
+
+<footer>
+  <a href="https://github.com/toronto-maps/toronto-streets-layer">Project source on GitHub</a>
+  &nbsp;&middot;&nbsp;
+  <a href="https://toronto-maps.github.io/toronto-addresses-layer/">Toronto address points layer</a>
+  &nbsp;&middot;&nbsp;
+  <a href="https://toronto-maps.github.io/toronto-streets-osm/">TCL vs OSM street comparison</a>
+</footer>
+
+</main>
+</body>
+</html>
